@@ -1,0 +1,21 @@
+# Smart Open (`agy-powertools-mods-smart-open`)
+
+Antigravity 2.0 独立伴生扩展（与 `agy-powertools` 平级共存，不修改 `app.asar` 或 Powertools 文件）：
+
+- **文档、纯文本/Markdown、图片、音视频与本地文件夹**：左键单击直接调用操作系统默认应用打开。
+- **可执行、脚本、快捷方式与安装包**（`.exe`、`.bat`、`.cmd`、`.msi`、`.ps1`、`.vbs`、`.lnk`、`.jar`、`.dmg`、`.pkg` 等）：左键单击改为**打开所在文件夹并定位该文件**，绝不直接运行。
+- **日常源代码与配置文件**（`.js`、`.ts`、`.py`、`.json`、`.html` 等）：默认放行，继续在 Antigravity 内置页面查看。
+- **临时内置打开**：按住 `Alt` / `Ctrl` / `Shift` 任意修饰键单击即可跳过拦截，走原生内置页面，同时完全兼容 Powertools 右键菜单、Office 预览及快捷键。
+- **侧栏配置面板**：在 Antigravity 侧栏打开 `Smart Open` 面板即可实时开关分类、自定义后缀规则（热生效免重启）并查看最近操作日志。
+
+## 安全与运行时范围披露
+
+- **零外网请求**：仅连接本机 `127.0.0.1` 的 Antigravity 本地调试端口（通过 `DevToolsActivePort`）及本地 Sidecar Web UI 端口（`127.0.0.1` + `x-sidecar-token` 头鉴权）。
+- **零侵入与平级隔离**：绝不修改 `app.asar` 或 `agy-powertools/`，数据仅存放在 `~/.gemini/antigravity/plugin_data/agy-powertools-mods-smart-open/`。
+- **上下文隔离与防绕过**：通过独立命名隔离世界绑定点击处理，自动跳过 SSH 远程窗口、网络驱动器/UNC/WSL 路径、NTFS ADS、符号链接伪装与 macOS 应用包目录，危险后缀在服务端强制锁定为定位所在文件夹。
+- **安全边界说明**：本扩展保证自身不直接执行危险可执行文件；Office 宏、外部阅读器或用户自行修改的操作系统文件关联后续行为由操作系统和目标应用控制。
+
+## 安装与卸载
+
+- 安装：`node scripts/install.mjs`（或在 Windows 上运行 `.\install.ps1`），安装到 `~/.gemini/config/plugins/agy-powertools-mods-smart-open/`，随后在 Antigravity 插件管理中启用即可。
+- 卸载：`node scripts/uninstall.mjs`（如需同时删除配置文件加 `--purge-data`，或在 Windows 上运行 `.\uninstall.ps1 -PurgeData`）。

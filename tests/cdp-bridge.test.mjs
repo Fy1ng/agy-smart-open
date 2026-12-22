@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { isAllowedLoopbackCdpUrl, isAntigravityPageTarget, readDebugPort } from '../lib/cdp-bridge.mjs';
+import { installPlugin } from '../scripts/install.mjs';
+import { uninstallPlugin } from '../scripts/uninstall.mjs';
+
+test('CDP target filter allows only local Antigravity page targets matching expected debug port', () => {
+  assert.equal(isAllowedLoopbackCdpUrl('ws://127.0.0.1:57764/devtools/page/1', 57764), true);
+  assert.equal(isAllowedLoopbackCdpUrl('ws://127.0.0.1:9999/devtools/page/1', 57764), false);
+  assert.equal(isAllowedLoopbackCdpUrl('ws://evil.com:57764/devtools/page/1', 57764), false);
+  assert.equal(isAllowedLoopbackCdpUrl('wss://127.0.0.1:57764/devtools/page/1', 57764), false);
+
+  assert.equal(isAntigravityPageTarget({
+    type: 'page',
+    title: 'Demo - Antigravity',
+    url: 'http://127.0.0.1:57766/c/123',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:57764/devtools/page/1'
+  }, 57764), true);
+
+  // Reject DevTools window, remote URL, iframe/worker target, or mismatched port
+  assert.equal(isAntigravityPageTarget({
+    type: 'page',
+    title: 'DevTools - Antigravity',
+    url: 'http://127.0.0.1:57766/',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:57764/devtools/page/2'
+  }, 57764), false);
+  assert.equal(isAntigravityPageTarget({
+    type: 'page',
+    title: 'Demo - Antigravity',
+    url: 'https://remote.example.com/c/123',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:57764/devtools/page/3'
+  }, 57764), false);
+  assert.equal(isAntigravityPageTarget({
+    type: 'iframe',
+    title: 'Demo - Antigravity',
+    url: 'http://127.0.0.1:57766/',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:57764/devtools/page/4'
+  }, 57764), false);
+});
+
+test('readDebugPort parses DevToolsActivePort and install/uninstall scripts copy regular files cleanly', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-inst-'));
+  try {
+    const portFile = path.join(tmp, 'DevToolsActivePort');
+    fs.writeFileSync(portFile, '57764\n/devtools/browser/abc\n', 'utf8');
+    assert.equal(readDebugPort(portFile), 57764);
+
+    const installTarget = path.join(tmp, 'plugins', 'agy-powertools-mods-smart-open');
+    const dataDir = path.join(tmp, 'plugin_data', 'agy-powertools-mods-smart-open');
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'settings.json'), '{}', 'utf8');
+
+    const installed = installPlugin({ targetDir: installTarget });
+    assert.equal(installed.skippedSelf, false);
+    assert.equal(fs.existsSync(path.join(installTarget, 'plugin.json')), true);
+    assert.equal(fs.existsSync(path.join(installTarget, 'sidecars', 'smart-open', 'sidecar.json')), true);
+    assert.equal(fs.lstatSync(path.join(installTarget, 'plugin.json')).isSymbolicLink(), false);
+    assert.ok(fs.statSync(path.join(installTarget, 'plugin.json')).size <= 32 * 1024);
+
+    uninstallPlugin({ targetDir: installTarget, dataDir, purgeData: false });
+    assert.equal(fs.existsSync(installTarget), false);
+    assert.equal(fs.existsSync(dataDir), true);
+
+    uninstallPlugin({ targetDir: installTarget, dataDir, purgeData: true });
+    assert.equal(fs.existsSync(dataDir), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
