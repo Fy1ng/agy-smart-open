@@ -115,7 +115,7 @@ test('readDebugPort parses DevToolsActivePort and install/uninstall scripts copy
   }
 });
 
-test('installPlugin refuses symlink/junction target root, subdirectory, and destination file without mutating outside directories', () => {
+test('installPlugin refuses symlink/junction target root, subdirectory, and destination file without mutating outside directories', t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-sym-'));
   try {
     const outsideDir = path.join(tmp, 'outside-other-plugin');
@@ -153,6 +153,8 @@ test('installPlugin refuses symlink/junction target root, subdirectory, and dest
     if (createdFileLink) {
       assert.throws(() => installPlugin({ targetDir: targetFile }), /symlink|junction/i);
       assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
+    } else {
+      t.diagnostic('file symlink sub-check skipped: Windows SeCreateSymbolicLinkPrivilege unavailable; root & subdirectory junction checks passed');
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

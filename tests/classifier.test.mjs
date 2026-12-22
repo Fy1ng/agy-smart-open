@@ -45,7 +45,8 @@ test('default classification reveals executables, scripts, installers, and macOS
     ['C:\\bin\\pkg.flatpak', false],
     ['C:\\bin\\evil.exe.', false],
     ['C:\\bin\\evil.bat   ', false],
-    ['/Applications/Demo.app', true]
+    ['/Applications/Demo.app', true],
+    ['/Users/dev/Suite.mpkg', true]
   ];
   for (const [filePath, isDirectory] of revealCases) {
     const res = classifyTarget({ filePath, isDirectory, source: 'chat', settings: DEFAULT_SETTINGS });

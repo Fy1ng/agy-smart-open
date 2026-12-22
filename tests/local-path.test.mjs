@@ -195,25 +195,59 @@ test('component-wise no-follow lstat rejects ancestor symlinks, leaf symlinks, a
   assert.equal(leafVerify.reason, 'symlink-forced-reveal');
   assert.deepEqual(leafCalls, ['C:\\work', 'C:\\work\\doc.pdf']);
 
-  // Case 3: POSIX network mount rejected BEFORE any lstat call
+  // Case 3: POSIX network mount (including duplicate slashes, local mount nested under network ancestor, and probe failure) rejected BEFORE lstat
   let posixLstatCalled = false;
   const posixChecker = createDriveTypeChecker({
     platform: 'linux',
     probePosixMounts: () => [
       { mountPoint: '/', fsType: 'ext4' },
-      { mountPoint: '/mnt/nas', fsType: 'cifs' }
+      { mountPoint: '/mnt/nas', fsType: 'cifs' },
+      { mountPoint: '/mnt/nas/local-bind', fsType: 'ext4' }
     ]
   });
-  const posixMountRes = verifyAndClassifyTarget('file:///mnt/nas/reports/q4.pdf', {
+  for (const uri of [
+    'file:///mnt/nas/reports/q4.pdf',
+    'file:////mnt//nas//reports/q4.pdf',
+    'file:///mnt//nas/reports/q4.pdf',
+    'file:///mnt/nas/local-bind/q4.pdf'
+  ]) {
+    const res = verifyAndClassifyTarget(uri, {
+      platform: 'linux',
+      source: 'chat',
+      settings: DEFAULT_SETTINGS,
+      driveChecker: posixChecker,
+      lstatSync: () => { posixLstatCalled = true; throw new Error('must not touch network mount'); }
+    });
+    assert.equal(res.ok, false, `must reject ${uri}`);
+  }
+  assert.equal(posixLstatCalled, false);
+
+  const failingPosixChecker = createDriveTypeChecker({
+    platform: 'linux',
+    probePosixMounts: () => null
+  });
+  const mountFailRes = verifyAndClassifyTarget('file:///tmp/report.pdf', {
     platform: 'linux',
     source: 'chat',
     settings: DEFAULT_SETTINGS,
-    driveChecker: posixChecker,
-    lstatSync: () => { posixLstatCalled = true; throw new Error('must not touch network mount'); }
+    driveChecker: failingPosixChecker,
+    lstatSync: () => { posixLstatCalled = true; throw new Error('must fail closed when mount probe fails'); }
   });
-  assert.equal(posixMountRes.ok, false);
-  assert.equal(posixMountRes.code, 'NON_LOCAL_MOUNT');
+  assert.equal(mountFailRes.ok, false);
+  assert.equal(mountFailRes.code, 'MOUNT_PROBE_UNAVAILABLE');
   assert.equal(posixLstatCalled, false);
+
+  // Case 3b: Expired Windows drive cache whose refresh fails MUST NOT reuse stale drive allowlist
+  let driveCall = 0;
+  const expiringWinChecker = createDriveTypeChecker({
+    platform: 'win32',
+    env: { SystemDrive: 'C:' },
+    ttlMs: -1,
+    probeDriveTypes: () => (++driveCall === 1 ? { C: 'Fixed', E: 'Removable' } : null)
+  });
+  assert.deepEqual(expiringWinChecker.getAllowedLocalDrives(), ['C', 'E']);
+  assert.deepEqual(expiringWinChecker.getAllowedLocalDrives(), ['C']);
+  assert.equal(expiringWinChecker.isAllowedLocalDrive('E', { forAutoProbe: false }).ok, false);
 
   // Case 4: POSIX executable bit on local ext4 file -> forced reveal
   const posixExec = verifyAndClassifyTarget('file:///Users/dev/readme.pdf', {
