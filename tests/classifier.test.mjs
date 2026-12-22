@@ -38,6 +38,11 @@ test('default classification reveals executables, scripts, installers, and macOS
     ['C:\\bin\\pkg.msi', false],
     ['C:\\bin\\shortcut.lnk', false],
     ['C:\\bin\\tool.jar', false],
+    ['C:\\bin\\app.msixbundle', false],
+    ['C:\\bin\\pkg.appxbundle', false],
+    ['C:\\bin\\setup.appinstaller', false],
+    ['C:\\bin\\patch.msu', false],
+    ['C:\\bin\\pkg.flatpak', false],
     ['C:\\bin\\evil.exe.', false],
     ['C:\\bin\\evil.bat   ', false],
     ['/Applications/Demo.app', true]
@@ -52,6 +57,8 @@ test('default classification reveals executables, scripts, installers, and macOS
 test('everyday code and config files remain native by default (including .ts and .js)', () => {
   const nativeCases = [
     'C:\\src\\index.ts',
+    'C:\\src\\module.mts',
+    'C:\\src\\common.cts',
     'C:\\src\\app.tsx',
     'C:\\src\\main.js',
     'C:\\src\\helper.mjs',
@@ -92,9 +99,12 @@ test('hard security ceiling blocks customOpenExtensions from direct-opening runn
   const riskySettings = {
     ...DEFAULT_SETTINGS,
     categories: { ...DEFAULT_SETTINGS.categories, executables: false },
-    customOpenExtensions: ['.exe', '.bat', '.js', '.py', '.sh', '.zip']
+    customOpenExtensions: ['.exe', '.bat', '.js', '.py', '.sh', '.msixbundle', '.appxbundle', '.appinstaller', '.msu', '.zip']
   };
-  for (const dangerous of ['C:\\a.exe', 'C:\\b.bat', 'C:\\c.js', 'C:\\d.py', 'C:\\e.sh']) {
+  for (const dangerous of [
+    'C:\\a.exe', 'C:\\b.bat', 'C:\\c.js', 'C:\\d.py', 'C:\\e.sh',
+    'C:\\f.msixbundle', 'C:\\g.appxbundle', 'C:\\h.appinstaller', 'C:\\i.msu'
+  ]) {
     const res = classifyTarget({ filePath: dangerous, isDirectory: false, source: 'chat', settings: riskySettings });
     assert.equal(res.action, 'reveal', `${dangerous} must be forced to reveal`);
     assert.equal(res.reason, 'forced-reveal-runnable');
@@ -132,4 +142,5 @@ test('buildClientPolicy reflects disabled toggles and normalized rules', () => {
   assert.equal(policy.enabled, false);
   assert.deepEqual(policy.customOpenExtensions, ['.zip', '.7z']);
   assert.equal(policy.builtin.media.includes('.ts'), false);
+  assert.equal(policy.builtin.media.includes('.mts'), false);
 });

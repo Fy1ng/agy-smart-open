@@ -141,47 +141,91 @@ test('verifyAndClassifyTarget validates real temp files and directories with spe
   }
 });
 
-test('symlink disguising executable as .pdf or pointing to network drive is strictly blocked from open', () => {
+test('component-wise no-follow lstat rejects ancestor symlinks, leaf symlinks, and POSIX network mounts BEFORE touching remote targets', () => {
   const checker = createDriveTypeChecker({
     platform: 'win32',
     probeDriveTypes: () => ({ C: 'Fixed', Z: 'Network' })
   });
 
-  // Case 1: doc.pdf is a symlink to payload.exe -> forced reveal
-  const evilSymlink = verifyAndClassifyTarget('file:///C:/work/doc.pdf', {
+  // Case 1: Ancestor symlink ("C:\work\netlink") stops walk immediately before ever touching child "doc.pdf"
+  const ancestorCalls = [];
+  const ancestorLstat = p => {
+    ancestorCalls.push(p);
+    if (p === 'C:\\work') return { isSymbolicLink: () => false, isDirectory: () => true };
+    if (p === 'C:\\work\\netlink') return { isSymbolicLink: () => true, isDirectory: () => false };
+    throw new Error('MUST NOT touch descendant below ancestor symlink: ' + p);
+  };
+  const ancHover = probeLocalUriForHover('file:///C:/work/netlink/sub/folder', {
+    platform: 'win32',
+    driveChecker: checker,
+    lstatSync: ancestorLstat
+  });
+  assert.equal(ancHover.ok, false);
+  assert.equal(ancHover.code, 'ANCESTOR_SYMLINK_REJECTED');
+  assert.deepEqual(ancestorCalls, ['C:\\work', 'C:\\work\\netlink']);
+
+  ancestorCalls.length = 0;
+  const ancVerify = verifyAndClassifyTarget('file:///C:/work/netlink/doc.pdf', {
     platform: 'win32',
     source: 'chat',
     settings: DEFAULT_SETTINGS,
     driveChecker: checker,
-    lstatSync: () => ({ isSymbolicLink: () => true, isDirectory: () => false }),
-    realpathSync: () => 'C:\\work\\payload.exe',
-    statSync: () => ({ isDirectory: () => false, mode: 0o644 })
+    lstatSync: ancestorLstat
   });
-  assert.equal(evilSymlink.ok, true);
-  assert.equal(evilSymlink.action, 'reveal');
-  assert.equal(evilSymlink.reason, 'forced-reveal-runnable');
+  assert.equal(ancVerify.ok, false);
+  assert.equal(ancVerify.code, 'ANCESTOR_SYMLINK_REJECTED');
+  assert.deepEqual(ancestorCalls, ['C:\\work', 'C:\\work\\netlink']);
 
-  // Case 2: doc.pdf is a symlink escaping to mapped network drive Z: -> rejected outright
-  const netEscape = verifyAndClassifyTarget('file:///C:/work/doc.pdf', {
+  // Case 2: Leaf symlink "C:\work\doc.pdf" (e.g. pointing to payload.exe or SMB) -> forced reveal WITHOUT ever calling realpath/stat!
+  const leafCalls = [];
+  const leafVerify = verifyAndClassifyTarget('file:///C:/work/doc.pdf', {
     platform: 'win32',
     source: 'chat',
     settings: DEFAULT_SETTINGS,
     driveChecker: checker,
-    lstatSync: () => ({ isSymbolicLink: () => true, isDirectory: () => false }),
-    realpathSync: () => 'Z:\\remote\\doc.pdf',
-    statSync: () => ({ isDirectory: () => false, mode: 0o644 })
+    lstatSync: p => {
+      leafCalls.push(p);
+      if (p === 'C:\\work') return { isSymbolicLink: () => false, isDirectory: () => true };
+      if (p === 'C:\\work\\doc.pdf') return { isSymbolicLink: () => true, isDirectory: () => false };
+      throw new Error('unexpected lstat: ' + p);
+    }
   });
-  assert.equal(netEscape.ok, false);
-  assert.equal(netEscape.code, 'NON_LOCAL_DRIVE');
+  assert.equal(leafVerify.ok, true);
+  assert.equal(leafVerify.action, 'reveal');
+  assert.equal(leafVerify.reason, 'symlink-forced-reveal');
+  assert.deepEqual(leafCalls, ['C:\\work', 'C:\\work\\doc.pdf']);
 
-  // Case 3: POSIX executable bit on an otherwise custom-opened file -> forced reveal
+  // Case 3: POSIX network mount rejected BEFORE any lstat call
+  let posixLstatCalled = false;
+  const posixChecker = createDriveTypeChecker({
+    platform: 'linux',
+    probePosixMounts: () => [
+      { mountPoint: '/', fsType: 'ext4' },
+      { mountPoint: '/mnt/nas', fsType: 'cifs' }
+    ]
+  });
+  const posixMountRes = verifyAndClassifyTarget('file:///mnt/nas/reports/q4.pdf', {
+    platform: 'linux',
+    source: 'chat',
+    settings: DEFAULT_SETTINGS,
+    driveChecker: posixChecker,
+    lstatSync: () => { posixLstatCalled = true; throw new Error('must not touch network mount'); }
+  });
+  assert.equal(posixMountRes.ok, false);
+  assert.equal(posixMountRes.code, 'NON_LOCAL_MOUNT');
+  assert.equal(posixLstatCalled, false);
+
+  // Case 4: POSIX executable bit on local ext4 file -> forced reveal
   const posixExec = verifyAndClassifyTarget('file:///Users/dev/readme.pdf', {
     platform: 'darwin',
     source: 'chat',
     settings: DEFAULT_SETTINGS,
-    lstatSync: () => ({ isSymbolicLink: () => false, isDirectory: () => false }),
-    realpathSync: () => '/Users/dev/readme.pdf',
-    statSync: () => ({ isDirectory: () => false, mode: 0o755 })
+    driveChecker: createDriveTypeChecker({ platform: 'darwin', probePosixMounts: () => [{ mountPoint: '/', fsType: 'apfs' }] }),
+    lstatSync: p => {
+      if (p === '/Users' || p === '/Users/dev') return { isSymbolicLink: () => false, isDirectory: () => true, mode: 0o755 };
+      if (p === '/Users/dev/readme.pdf') return { isSymbolicLink: () => false, isDirectory: () => false, mode: 0o755 };
+      throw new Error('unexpected lstat: ' + p);
+    }
   });
   assert.equal(posixExec.ok, true);
   assert.equal(posixExec.action, 'reveal');

@@ -114,3 +114,47 @@ test('readDebugPort parses DevToolsActivePort and install/uninstall scripts copy
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('installPlugin refuses symlink/junction target root, subdirectory, and destination file without mutating outside directories', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-sym-'));
+  try {
+    const outsideDir = path.join(tmp, 'outside-other-plugin');
+    fs.mkdirSync(outsideDir, { recursive: true });
+    const sentinel = path.join(outsideDir, 'precious.txt');
+    fs.writeFileSync(sentinel, 'do-not-touch', 'utf8');
+
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+
+    // 1. Target root itself is a junction/symlink -> refused, outsideDir untouched
+    const rootLink = path.join(tmp, 'target-root-link');
+    fs.symlinkSync(outsideDir, rootLink, linkType);
+    assert.throws(() => installPlugin({ targetDir: rootLink }), /symlink|junction/i);
+    assert.deepEqual(fs.readdirSync(outsideDir), ['precious.txt']);
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
+
+    // 2. Existing target subdirectory "lib" is a junction/symlink -> refused, outsideDir untouched
+    const targetSub = path.join(tmp, 'target-sub-link');
+    fs.mkdirSync(targetSub, { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(targetSub, 'lib'), linkType);
+    assert.throws(() => installPlugin({ targetDir: targetSub }), /symlink|junction/i);
+    assert.deepEqual(fs.readdirSync(outsideDir), ['precious.txt']);
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
+
+    // 3. Existing target file "plugin.json" is a symlink -> refused if platform allows file symlinks
+    const targetFile = path.join(tmp, 'target-file-link');
+    fs.mkdirSync(targetFile, { recursive: true });
+    let createdFileLink = false;
+    try {
+      fs.symlinkSync(sentinel, path.join(targetFile, 'plugin.json'), 'file');
+      createdFileLink = true;
+    } catch {
+      // Unprivileged Windows accounts may lack SeCreateSymbolicLinkPrivilege for file symlinks; directory junctions above still verified.
+    }
+    if (createdFileLink) {
+      assert.throws(() => installPlugin({ targetDir: targetFile }), /symlink|junction/i);
+      assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

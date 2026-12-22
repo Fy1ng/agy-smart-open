@@ -96,7 +96,7 @@ function matchSimple(el, sel) {
   return matchedAny;
 }
 
-function createTwoWorldHarness({ policyOverrides = {}, leaseMs = 25_000 } = {}) {
+function createTwoWorldHarness({ policyOverrides = {}, leaseMs = 25_000, allowedLocalDrives = ['C'] } = {}) {
   const winListeners = new Map();
   const docListeners = new Map();
   const dispatched = [];
@@ -169,7 +169,7 @@ function createTwoWorldHarness({ policyOverrides = {}, leaseMs = 25_000 } = {}) 
   vm.runInContext(MAIN_HELPER_SRC, mainWorld);
   vm.runInContext(ISOLATED_SRC, isolatedWorld);
 
-  const policy = buildClientPolicy({ ...DEFAULT_SETTINGS, ...policyOverrides }, { version: 3, leaseMs });
+  const policy = buildClientPolicy({ ...DEFAULT_SETTINGS, ...policyOverrides }, { version: 3, leaseMs, allowedLocalDrives });
   isolatedWorld.__agySmartOpenBridge.syncPolicy(policy, 1);
 
   function fireClick(target, opts = {}) {
@@ -282,7 +282,7 @@ test('file tree Fiber bridge reads entries synchronously, preserves folder toggl
   assert.equal(h.dispatched.length, 1);
 
   // Enable openFileTreeFolders -> directory label opens, chevron STILL expands natively!
-  const nextPolicy = buildClientPolicy({ ...DEFAULT_SETTINGS, openFileTreeFolders: true }, { version: 4 });
+  const nextPolicy = buildClientPolicy({ ...DEFAULT_SETTINGS, openFileTreeFolders: true }, { version: 4, allowedLocalDrives: ['C'] });
   h.isolatedWorld.__agySmartOpenBridge.syncPolicy(nextPolicy, 1);
 
   assert.equal(h.fireClick(dirChevron).prevented, false);
@@ -290,6 +290,35 @@ test('file tree Fiber bridge reads entries synchronously, preserves folder toggl
   assert.equal(evDir.prevented, true);
   assert.equal(h.dispatched.length, 2);
   assert.equal(h.dispatched[1].uri, 'file:///C:/Work/assets');
+});
+
+test('mapped network drive clicks in chat and file tree are never swallowed, and dotted trailing-slash folders open directly', () => {
+  const h = createTwoWorldHarness({ allowedLocalDrives: ['C'] });
+  const resp = new FakeElement('div', { 'data-testid': 'agent-response' }, h.body);
+  const netPdf = new FakeElement('a', { href: 'file:///Z:/shared/doc.pdf' }, resp);
+  const dottedDir = new FakeElement('a', { href: 'file:///C:/releases/v1.0/' }, resp);
+
+  const netTreeRow = new FakeElement('div', { role: 'treeitem' }, h.body);
+  netTreeRow.__reactFiber$test = { memoizedProps: { entry: { uri: 'file:///Z:/shared/spec.pdf', fileType: 1 } } };
+  const netTreeLabel = new FakeElement('span', {}, netTreeRow);
+
+  // Network drive Z: must pass through untouched (no preventDefault, no stopPropagation, no dispatch)
+  const evNetChat = h.fireClick(netPdf);
+  assert.equal(evNetChat.prevented, false);
+  assert.equal(evNetChat.stopped, false);
+  assert.equal(evNetChat.immediateStopped, false);
+
+  const evNetTree = h.fireClick(netTreeLabel);
+  assert.equal(evNetTree.prevented, false);
+  assert.equal(evNetTree.stopped, false);
+  assert.equal(h.dispatched.length, 0);
+
+  // Dotted directory with explicit trailing slash (v1.0/) must be treated as directory -> open
+  const evDottedDir = h.fireClick(dottedDir);
+  assert.equal(evDottedDir.prevented, true);
+  assert.equal(h.dispatched.length, 1);
+  assert.equal(h.dispatched[0].uri, 'file:///C:/releases/v1.0/');
+  assert.equal(h.dispatched[0].expectedAction, 'open');
 });
 
 test('extensionless chat link falls back natively on cache miss, opens after hover confirms local folder, and never probes UNC', async () => {
