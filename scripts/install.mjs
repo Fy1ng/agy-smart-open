@@ -20,8 +20,18 @@ function copyRecursiveNoSymlink(src, dst) {
   }
   if (st.isDirectory()) {
     fs.mkdirSync(dst, { recursive: true });
-    for (const entry of fs.readdirSync(src)) {
+    const srcEntries = new Set(fs.readdirSync(src));
+    for (const entry of srcEntries) {
       copyRecursiveNoSymlink(path.join(src, entry), path.join(dst, entry));
+    }
+    // Remove stale files that no longer exist in source without failing if Windows holds a dir CWD lock.
+    for (const existing of fs.readdirSync(dst)) {
+      if (srcEntries.has(existing)) continue;
+      try {
+        fs.rmSync(path.join(dst, existing), { recursive: true, force: true });
+      } catch (err) {
+        if (err?.code !== 'EBUSY' && err?.code !== 'EPERM') throw err;
+      }
     }
     return;
   }
@@ -39,7 +49,6 @@ export function installPlugin({
     return { targetDir: resolvedTarget, skippedSelf: true };
   }
 
-  fs.rmSync(resolvedTarget, { recursive: true, force: true });
   fs.mkdirSync(resolvedTarget, { recursive: true });
 
   for (const rel of COPY_ITEMS) {

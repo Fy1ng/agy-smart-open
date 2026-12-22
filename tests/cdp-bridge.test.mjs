@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { isAllowedLoopbackCdpUrl, isAntigravityPageTarget, readDebugPort } from '../lib/cdp-bridge.mjs';
+import { classifyWindowProbe, isAllowedLoopbackCdpUrl, isAntigravityPageTarget, readDebugPort } from '../lib/cdp-bridge.mjs';
 import { installPlugin } from '../scripts/install.mjs';
 import { uninstallPlugin } from '../scripts/uninstall.mjs';
 
@@ -41,6 +41,44 @@ test('CDP target filter allows only local Antigravity page targets matching expe
   }, 57764), false);
 });
 
+test('classifyWindowProbe accepts local sshRemote.kind=local windows and rejects ssh/remote/non-loopback windows', () => {
+  const localWin = classifyWindowProbe({
+    isLoopback: true,
+    hasSshObject: true,
+    sshKind: 'local',
+    sshHost: '',
+    titleIndicatesSsh: false,
+    canReveal: true,
+    title: 'Workspace - Antigravity'
+  });
+  assert.equal(localWin.isLocal, true);
+  assert.equal(localWin.isRemoteSsh, false);
+  assert.equal(localWin.canReveal, true);
+
+  // Remote SSH window via sshKind
+  assert.equal(classifyWindowProbe({
+    isLoopback: true, hasSshObject: true, sshKind: 'ssh', sshHost: 'prod', titleIndicatesSsh: false
+  }).isLocal, false);
+
+  // Remote window via currentHost even if kind is local
+  assert.equal(classifyWindowProbe({
+    isLoopback: true, hasSshObject: true, sshKind: 'local', sshHost: 'dev-server', titleIndicatesSsh: false
+  }).isLocal, false);
+
+  // Unknown sshRemote kind fails closed
+  assert.equal(classifyWindowProbe({
+    isLoopback: true, hasSshObject: true, sshKind: 'remote-container', sshHost: '', titleIndicatesSsh: false
+  }).isLocal, false);
+
+  // Non-loopback origin or SSH title fails closed
+  assert.equal(classifyWindowProbe({
+    isLoopback: false, hasSshObject: false, sshKind: '', sshHost: '', titleIndicatesSsh: false
+  }).isLocal, false);
+  assert.equal(classifyWindowProbe({
+    isLoopback: true, hasSshObject: true, sshKind: 'local', sshHost: '', titleIndicatesSsh: true
+  }).isLocal, false);
+});
+
 test('readDebugPort parses DevToolsActivePort and install/uninstall scripts copy regular files cleanly', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-inst-'));
   try {
@@ -59,6 +97,12 @@ test('readDebugPort parses DevToolsActivePort and install/uninstall scripts copy
     assert.equal(fs.existsSync(path.join(installTarget, 'sidecars', 'smart-open', 'sidecar.json')), true);
     assert.equal(fs.lstatSync(path.join(installTarget, 'plugin.json')).isSymbolicLink(), false);
     assert.ok(fs.statSync(path.join(installTarget, 'plugin.json')).size <= 32 * 1024);
+
+    // Re-installing in place cleans stale files without requiring root rmdir.
+    const staleFile = path.join(installTarget, 'lib', 'stale-old-file.mjs');
+    fs.writeFileSync(staleFile, '// stale', 'utf8');
+    installPlugin({ targetDir: installTarget });
+    assert.equal(fs.existsSync(staleFile), false);
 
     uninstallPlugin({ targetDir: installTarget, dataDir, purgeData: false });
     assert.equal(fs.existsSync(installTarget), false);
