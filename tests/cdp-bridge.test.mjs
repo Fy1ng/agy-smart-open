@@ -264,9 +264,42 @@ test('applyPromptChoice persists extension rules safely, derives ext server-side
     assert.equal(sameFieldConflict.code, 'SETTINGS_CONFLICT');
     assert.deepEqual(store.get().alwaysNativeExtensions, ['.sketch'], 'conflicting stale write must not overwrite');
 
-    // 7. openAllUnknown on network drive URI is rejected BEFORE mutating settings
+    // 6b. Two windows open .fy prompt at same baseVersion: Window A picks addExtNative, Window B's stale addExtOpen / openAllUnknown MUST reject without launching!
+    const modalBaseVer = store.getVersion();
+    const execBefore = executed.length;
+    const winA = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtNative',
+      uri: pathToFileURL(fyFile).href,
+      basePolicyVersion: modalBaseVer
+    });
+    assert.equal(winA.ok, true);
+    assert.equal(store.get().alwaysNativeExtensions.includes('.fy'), true);
+
+    const winBAddOpen = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtOpen',
+      uri: pathToFileURL(fyFile).href,
+      basePolicyVersion: modalBaseVer
+    });
+    assert.equal(winBAddOpen.ok, false);
+    assert.equal(winBAddOpen.code, 'SETTINGS_CONFLICT');
+    assert.equal(store.get().alwaysNativeExtensions.includes('.fy'), true);
+    assert.equal(executed.length, execBefore, 'stale conflicting addExtOpen must not launch OS app');
+
+    const winBOpenAll = await bridge._applyPromptChoiceForTest({
+      choice: 'openAllUnknown',
+      uri: pathToFileURL(fyFile).href,
+      basePolicyVersion: modalBaseVer
+    });
+    assert.equal(winBOpenAll.ok, false);
+    assert.equal(winBOpenAll.code, 'SETTINGS_CONFLICT');
+    assert.equal(executed.length, execBefore, 'stale conflicting openAllUnknown must not launch OS app');
+
+    // 7. openAllUnknown without valid local URI or on network drive is rejected BEFORE mutating settings
     const beforeUnknown = store.set({ unknownExtensionAction: 'prompt' }).unknownExtensionAction;
     assert.equal(beforeUnknown, 'prompt');
+    const missingUriAll = await bridge._applyPromptChoiceForTest({ choice: 'openAllUnknown' });
+    assert.equal(missingUriAll.ok, false);
+    assert.equal(store.get().unknownExtensionAction, 'prompt');
     const netAll = await bridge._applyPromptChoiceForTest({
       choice: 'openAllUnknown',
       uri: 'file:///Z:/remote/demo.fy'

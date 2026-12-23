@@ -332,6 +332,7 @@ test('first click on unlisted extension (.fy) opens modal supporting single-ext,
   assert.equal(h.dispatched.length, 1);
   assert.equal(h.dispatched[0].type, 'applyPromptChoice');
   assert.equal(h.dispatched[0].choice, 'addExtOpen');
+  assert.equal(h.dispatched[0].basePolicyVersion, 3);
   assert.equal(h.dispatched[0].uri, 'file:///C:/Work/design.fy');
 
   // Host replies ok with updated policy -> modal closes
