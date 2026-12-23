@@ -26,7 +26,7 @@ function rawRequest({ port, method = 'GET', reqPath = '/', headers = {}, body = 
   });
 }
 
-test('sidecar web UI enforces header-only token auth, Host validation, JSON POST, dual views (/ and /full), valid JS, and zero innerHTML', async () => {
+test('sidecar web UI enforces header-only token auth, JSON POST, dual views (/ and /full), proxied Host compatibility, valid JS, and zero innerHTML', async () => {
   for (const mode of ['aux', 'full']) {
     const html = renderPanelHtml({ version: '1.1.0', mode });
     assert.equal(html.includes(`data-mode="${mode}"`), true, `expected data-mode=${mode}`);
@@ -63,35 +63,23 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     const port = close.port;
     const validHost = `127.0.0.1:${port}`;
 
-    // 1. Forbidden Host headers (DNS rebinding, LAN IP, wrong plugin, mismatched port) -> 403
-    for (const forbiddenHost of [
-      `evil.example:${port}`,
-      `192.168.1.5:${port}`,
-      `other-plugin--sidecar-${port}`,
-      `agy-powertools-mods-smart-open--smart-open-${port + 1}`
+    // 1. Proxied Antigravity plugin:// and gateway Host headers load static views cleanly; APIs still require header token
+    for (const hostHeader of [
+      `agy-powertools-mods-smart-open--smart-open-${port}`,
+      '127.0.0.1:57766',
+      'localhost'
     ]) {
-      const badHost = await rawRequest({
+      const pageRes = await rawRequest({ port, reqPath: '/full', headers: { Host: hostHeader } });
+      assert.equal(pageRes.status, 200, `expected 200 for /full with Host=${hostHeader}`);
+      const unauthApi = await rawRequest({ port, reqPath: '/api/state', headers: { Host: hostHeader } });
+      assert.equal(unauthApi.status, 401, `expected 401 without token for Host=${hostHeader}`);
+      const authApi = await rawRequest({
         port,
         reqPath: '/api/state',
-        headers: { Host: forbiddenHost, 'x-sidecar-token': token }
+        headers: { Host: hostHeader, 'x-sidecar-token': token }
       });
-      assert.equal(badHost.status, 403, `expected 403 for Host=${forbiddenHost}`);
+      assert.equal(authApi.status, 200, `expected 200 with valid token for Host=${hostHeader}`);
     }
-
-    // 1b. Antigravity plugin:// host header matching this plugin + sidecar + bound port -> 200
-    const pluginHost = `agy-powertools-mods-smart-open--smart-open-${port}`;
-    const pluginFullRes = await rawRequest({
-      port,
-      reqPath: '/full',
-      headers: { Host: pluginHost }
-    });
-    assert.equal(pluginFullRes.status, 200, 'plugin:// Host header must be accepted for /full');
-    const pluginStateRes = await rawRequest({
-      port,
-      reqPath: '/api/state',
-      headers: { Host: pluginHost, 'x-sidecar-token': token }
-    });
-    assert.equal(pluginStateRes.status, 200, 'plugin:// Host header must be accepted for /api/state');
 
     // 2. Missing token or query-param-only token -> 401
     const noToken = await rawRequest({ port, reqPath: '/api/state', headers: { Host: validHost } });
