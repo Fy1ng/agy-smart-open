@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { createSettingsStore } from '../lib/settings.mjs';
 import { renderPanelHtml, startSidecarWebUi } from '../lib/sidecar-ui.mjs';
 
@@ -25,10 +26,24 @@ function rawRequest({ port, method = 'GET', reqPath = '/', headers = {}, body = 
   });
 }
 
-test('sidecar web UI enforces header-only token auth, Host validation, JSON POST, and never uses innerHTML', async () => {
-  const html = renderPanelHtml({ version: '1.0.0' });
-  assert.equal(html.includes('innerHTML'), false, 'HTML must not use innerHTML');
-  assert.equal(html.includes('outerHTML'), false, 'HTML must not use outerHTML');
+test('sidecar web UI enforces header-only token auth, Host validation, JSON POST, dual views (/ and /full), valid JS, and zero innerHTML', async () => {
+  for (const mode of ['aux', 'full']) {
+    const html = renderPanelHtml({ version: '1.1.0', mode });
+    assert.equal(html.includes(`data-mode="${mode}"`), true, `expected data-mode=${mode}`);
+    assert.equal(html.includes('innerHTML'), false, 'HTML must not use innerHTML');
+    assert.equal(html.includes('outerHTML'), false, 'HTML must not use outerHTML');
+    assert.equal(html.includes('insertAdjacentHTML'), false, 'HTML must not use insertAdjacentHTML');
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.equal(scripts.length, 1, 'expected exactly one inline script block');
+    assert.doesNotThrow(() => new vm.Script(scripts[0][1]), `inline script must parse cleanly in mode=${mode}`);
+  }
+
+  const sidecarManifest = JSON.parse(
+    fs.readFileSync(new URL('../sidecars/smart-open/sidecar.json', import.meta.url), 'utf8')
+  );
+  const views = sidecarManifest.ui_config?.views || [];
+  assert.ok(views.some(v => v.path === '/' && v.entrypoint === 'SIDECAR_UI_ENTRYPOINT_AUX_PANE'));
+  assert.ok(views.some(v => v.path === '/full' && v.entrypoint === 'SIDECAR_UI_ENTRYPOINT_SIDEBAR'));
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-ui-'));
   const store = createSettingsStore(tmpDir);
@@ -67,7 +82,18 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     });
     assert.equal(queryOnly.status, 401, 'API must reject query-string token');
 
-    // 3. Valid header token -> 200
+    // 3. Valid header token -> 200; both / (aux) and /full (sidebar) render cleanly
+    const auxRes = await rawRequest({ port, reqPath: '/', headers: { Host: validHost } });
+    assert.equal(auxRes.status, 200);
+    assert.equal(auxRes.text.includes('data-mode="aux"'), true);
+
+    const fullRes = await rawRequest({ port, reqPath: '/full', headers: { Host: validHost } });
+    assert.equal(fullRes.status, 200);
+    assert.equal(fullRes.text.includes('data-mode="full"'), true);
+
+    const iconRes = await rawRequest({ port, reqPath: '/favicon.ico', headers: { Host: validHost } });
+    assert.equal(iconRes.status, 204);
+
     const stateRes = await rawRequest({
       port,
       reqPath: '/api/state',
@@ -77,6 +103,9 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     assert.equal(stateRes.json.settings.enabled, true);
     assert.equal(stateRes.json.settings.categories.markdown, false);
     assert.deepEqual(stateRes.json.builtinExtensions.markdown, ['.md', '.markdown']);
+    assert.equal(Array.isArray(stateRes.json.builtinExtensions.hardForbiddenOpen), true);
+    assert.equal(stateRes.json.builtinExtensions.hardForbiddenOpen.includes('.py'), true);
+    assert.equal(Array.isArray(stateRes.json.builtinExtensions.bundleDirectories), true);
     assert.equal(stateRes.json.bridge.attachedWindows, 1);
 
     // 4. Non-JSON POST -> 415
