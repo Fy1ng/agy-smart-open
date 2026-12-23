@@ -55,24 +55,46 @@ test('default classification reveals executables, scripts, installers, and macOS
   }
 });
 
-test('everyday code and config files remain native by default (including .ts and .js)', () => {
-  const nativeCases = [
-    'C:\\src\\index.ts',
-    'C:\\src\\module.mts',
-    'C:\\src\\common.cts',
-    'C:\\src\\app.tsx',
-    'C:\\src\\main.js',
-    'C:\\src\\helper.mjs',
-    'C:\\src\\script.py',
-    'C:\\src\\config.json',
-    'C:\\src\\page.html',
-    'C:\\src\\style.css',
-    'C:\\src\\Makefile',
-    'C:\\src\\.gitignore'
+test('unlisted extensions prompt by default, stay native when configured, and open under scope B while hard-forbidden scripts stay reveal', () => {
+  const promptCases = [
+    ['C:\\work\\project.fy', false],
+    ['C:\\src\\index.ts', false],
+    ['C:\\src\\module.mts', false],
+    ['C:\\src\\common.cts', false],
+    ['C:\\src\\app.tsx', false],
+    ['C:\\src\\config.json', false],
+    ['C:\\src\\page.html', false],
+    ['C:\\src\\style.css', false],
+    ['C:\\src\\main.js', true],
+    ['C:\\src\\script.py', true]
   ];
-  for (const filePath of nativeCases) {
+  for (const [filePath, expectHardForbidden] of promptCases) {
     const res = classifyTarget({ filePath, isDirectory: false, source: 'chat', settings: DEFAULT_SETTINGS });
-    assert.equal(res.action, 'native', `expected native for ${filePath}`);
+    assert.equal(res.action, 'prompt', `expected prompt for ${filePath}`);
+    assert.equal(res.isHardForbidden, expectHardForbidden, `unexpected isHardForbidden for ${filePath}`);
+  }
+
+  // Extensionless files remain native even under prompt or open mode
+  for (const noExt of ['C:\\src\\Makefile', 'C:\\src\\.gitignore']) {
+    assert.equal(classifyTarget({ filePath: noExt, isDirectory: false, source: 'chat', settings: DEFAULT_SETTINGS }).action, 'native');
+    assert.equal(classifyTarget({ filePath: noExt, isDirectory: false, source: 'chat', settings: { ...DEFAULT_SETTINGS, unknownExtensionAction: 'open' } }).action, 'native');
+  }
+
+  // Explicit native mode preserves native for unlisted extensions
+  const nativeSettings = { ...DEFAULT_SETTINGS, unknownExtensionAction: 'native' };
+  for (const [filePath] of promptCases) {
+    assert.equal(classifyTarget({ filePath, isDirectory: false, source: 'chat', settings: nativeSettings }).action, 'native');
+  }
+
+  // Scope B ("open"): unlisted non-runnable files (including .fy, .ts, .json) open; OS-runnable scripts (.js, .py, .sh) force reveal!
+  const openAllSettings = { ...DEFAULT_SETTINGS, unknownExtensionAction: 'open' };
+  for (const openable of ['C:\\work\\project.fy', 'C:\\src\\index.ts', 'C:\\src\\module.mts', 'C:\\src\\config.json', 'C:\\src\\helper.mjs']) {
+    const res = classifyTarget({ filePath: openable, isDirectory: false, source: 'chat', settings: openAllSettings });
+    assert.equal(res.action, 'open', `expected open under scope B for ${openable}`);
+  }
+  for (const runnable of ['C:\\src\\main.js', 'C:\\src\\script.py', 'C:\\src\\run.sh', 'C:\\bin\\setup.exe']) {
+    const res = classifyTarget({ filePath: runnable, isDirectory: false, source: 'chat', settings: openAllSettings });
+    assert.equal(res.action, 'reveal', `expected forced reveal under scope B for ${runnable}`);
   }
 });
 

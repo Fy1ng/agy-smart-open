@@ -12,14 +12,17 @@ test('settings store persists atomically, increments versions, validates patches
     assert.equal(store.getVersion(), 1);
     assert.equal(store.get().enabled, true);
     assert.equal(store.get().openFileTreeFolders, false);
+    assert.equal(store.get().unknownExtensionAction, 'prompt');
 
     const updated = store.set({
       openFileTreeFolders: true,
+      unknownExtensionAction: 'open',
       categories: { plainText: false },
       customOpenExtensions: 'zip, .7z'
     });
     assert.equal(store.getVersion(), 2);
     assert.equal(updated.openFileTreeFolders, true);
+    assert.equal(updated.unknownExtensionAction, 'open');
     assert.equal(updated.categories.plainText, false);
     assert.equal(updated.categories.documents, true);
     assert.deepEqual(updated.customOpenExtensions, ['.zip', '.7z']);
@@ -27,6 +30,7 @@ test('settings store persists atomically, increments versions, validates patches
     // Reject unknown keys and bad types
     assert.throws(() => store.set({ unknownKey: true }), /Unknown setting key/);
     assert.throws(() => store.set({ enabled: 'yes' }), /boolean/);
+    assert.throws(() => store.set({ unknownExtensionAction: 'exec' }), /Invalid unknownExtensionAction/);
     assert.throws(() => store.set({ categories: { documents: 123 } }), /Invalid category/);
     assert.equal(store.getVersion(), 2);
 

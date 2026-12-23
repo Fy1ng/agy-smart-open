@@ -125,13 +125,29 @@ test('verifyAndClassifyTarget validates real temp files and directories with spe
     assert.equal(dirRes.action, 'open');
     assert.equal(dirRes.isDirectory, true);
 
-    const tsRes = verifyAndClassifyTarget(pathToFileURL(tsFile).href, {
+    const tsPromptRes = verifyAndClassifyTarget(pathToFileURL(tsFile).href, {
       source: 'chat',
       settings: DEFAULT_SETTINGS,
       driveChecker: checker
     });
-    assert.equal(tsRes.ok, true);
-    assert.equal(tsRes.action, 'native');
+    assert.equal(tsPromptRes.ok, true);
+    assert.equal(tsPromptRes.action, 'prompt');
+
+    const tsOpenAllRes = verifyAndClassifyTarget(pathToFileURL(tsFile).href, {
+      source: 'chat',
+      settings: { ...DEFAULT_SETTINGS, unknownExtensionAction: 'open' },
+      driveChecker: checker
+    });
+    assert.equal(tsOpenAllRes.ok, true);
+    assert.equal(tsOpenAllRes.action, 'open');
+
+    const tsNativeRes = verifyAndClassifyTarget(pathToFileURL(tsFile).href, {
+      source: 'chat',
+      settings: { ...DEFAULT_SETTINGS, unknownExtensionAction: 'native' },
+      driveChecker: checker
+    });
+    assert.equal(tsNativeRes.ok, true);
+    assert.equal(tsNativeRes.action, 'native');
 
     const hoverDir = probeLocalUriForHover(pathToFileURL(subDir).href, { driveChecker: checker });
     assert.equal(hoverDir.ok, true);

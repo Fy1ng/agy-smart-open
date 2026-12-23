@@ -1,7 +1,7 @@
 {
   "name": "agy-powertools-mods-smart-open",
   "displayName": "Smart Open (智能默认打开)",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Fy1ng",
   "description": "Single-click documents, images, audio/video, and folders to open in OS default apps; reveal executables and installers in their containing folder without running them.",
   "logo": "assets/logo.svg"

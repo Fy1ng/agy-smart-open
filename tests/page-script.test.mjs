@@ -19,7 +19,36 @@ class FakeElement {
     this.children = [];
     this.style = {};
     this.textContent = '';
+    this.value = '';
+    this.disabled = false;
+    this.isConnected = true;
+    this._listeners = new Map();
+    this.syntheticClickCount = 0;
     if (parent) parent.children.push(this);
+  }
+  addEventListener(type, fn) {
+    if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+    this._listeners.get(type).add(fn);
+  }
+  removeEventListener(type, fn) {
+    this._listeners.get(type)?.delete(fn);
+  }
+  click() {
+    this.syntheticClickCount += 1;
+  }
+  triggerOwnEvent(type, ev = {}) {
+    const event = {
+      type,
+      target: this,
+      isTrusted: ev.isTrusted !== undefined ? ev.isTrusted : true,
+      preventDefault() {},
+      stopPropagation() {},
+      ...ev
+    };
+    for (const fn of [...(this._listeners.get(type) || [])]) {
+      fn(event);
+    }
+    return event;
   }
   getAttribute(name) {
     return this.attrs.has(name) ? String(this.attrs.get(name)) : null;
@@ -248,15 +277,101 @@ test('isolated world intercepts trusted clicks on docs/media/exe, ignores synthe
   }
   assert.equal(h.dispatched.length, 2);
 
-  // 5. TypeScript code file -> NEVER intercepted
+  // 5. Unlisted extension in explicit native mode -> NEVER intercepted; in default prompt mode -> opens modal
+  const hNative = createTwoWorldHarness({ policyOverrides: { unknownExtensionAction: 'native' } });
+  const respNative = new FakeElement('div', { 'data-testid': 'agent-response' }, hNative.body);
+  const tsLinkNative = new FakeElement('a', { href: 'file:///C:/Repo/app.ts' }, respNative);
+  assert.equal(hNative.fireClick(tsLinkNative).prevented, false);
+  assert.equal(hNative.dispatched.length, 0);
+
+  // In default prompt mode, clicking .ts opens prompt modal without directly dispatching execute
   const evTs = h.fireClick(tsLink);
-  assert.equal(evTs.prevented, false);
+  assert.equal(evTs.prevented, true);
+  assert.equal(h.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, true);
+  assert.equal(h.dispatched.length, 2);
+  // Close modal via Escape key check / dispose
+  h.isolatedWorld.__agySmartOpenBridge.syncPolicy(buildClientPolicy(DEFAULT_SETTINGS, { version: 4, allowedLocalDrives: ['C'] }), 1);
 
   // 6. Nested action button inside link, tab bar, or Powertools overlay -> NEVER intercepted
   assert.equal(h.fireClick(innerBtn).prevented, false);
   assert.equal(h.fireClick(tabLink).prevented, false);
   assert.equal(h.fireClick(ptLink).prevented, false);
   assert.equal(h.dispatched.length, 2);
+});
+
+test('first click on unlisted extension (.fy) opens modal supporting single-ext, open-all, always-native replay, and inline custom settings', async () => {
+  const h = createTwoWorldHarness({ allowedLocalDrives: ['C'] });
+  const resp = new FakeElement('div', { 'data-testid': 'agent-response' }, h.body);
+  const fyLink = new FakeElement('a', { href: 'file:///C:/Work/design.fy' }, resp);
+
+  // 1. Clicking .fy opens modal synchronously without immediate execute dispatch
+  const ev1 = h.fireClick(fyLink);
+  assert.equal(ev1.prevented, true);
+  assert.equal(h.dispatched.length, 0);
+  const modal = h.body.querySelector('[data-ptmod-smart-open-root="prompt-modal"]');
+  assert.ok(modal, 'prompt modal must be mounted');
+
+  const btnAddExt = modal.querySelector('[data-ptmod-action="add-ext-open"]');
+  const btnOpenAll = modal.querySelector('[data-ptmod-action="open-all-unknown"]');
+  const btnNative = modal.querySelector('[data-ptmod-action="add-ext-native"]');
+  const btnCustom = modal.querySelector('[data-ptmod-action="open-custom"]');
+  assert.ok(btnAddExt && btnOpenAll && btnNative && btnCustom);
+
+  // 2. Untrusted synthetic click on modal button is ignored (prevents page scripts tampering settings)
+  btnAddExt.triggerOwnEvent('click', { isTrusted: false });
+  assert.equal(h.dispatched.length, 0);
+
+  // 3. Trusted click on "add-ext-open" dispatches applyPromptChoice with addExtOpen
+  btnAddExt.triggerOwnEvent('click', { isTrusted: true });
+  assert.equal(h.dispatched.length, 1);
+  assert.equal(h.dispatched[0].type, 'applyPromptChoice');
+  assert.equal(h.dispatched[0].choice, 'addExtOpen');
+  assert.equal(h.dispatched[0].uri, 'file:///C:/Work/design.fy');
+
+  // Host replies ok with updated policy -> modal closes
+  h.isolatedWorld.__agySmartOpenBridge.onHostReply(h.dispatched[0].requestId, {
+    ok: true,
+    action: 'open',
+    displayName: 'design.fy',
+    policy: buildClientPolicy({ ...DEFAULT_SETTINGS, customOpenExtensions: ['.fy'] }, { version: 4, allowedLocalDrives: ['C'] })
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(h.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
+
+  // 4. Subsequent click on .fy no longer prompts — directly dispatches execute!
+  const ev2 = h.fireClick(fyLink);
+  assert.equal(ev2.prevented, true);
+  assert.equal(h.dispatched.length, 2);
+  assert.equal(h.dispatched[1].type, 'execute');
+  assert.equal(h.dispatched[1].expectedAction, 'open');
+
+  // 5. Click another unlisted extension (.sketch) and pick "always-native" -> saves & replays native click
+  const sketchLink = new FakeElement('a', { href: 'file:///C:/Work/mock.sketch' }, resp);
+  h.fireClick(sketchLink);
+  const modal2 = h.body.querySelector('[data-ptmod-smart-open-root="prompt-modal"]');
+  modal2.querySelector('[data-ptmod-action="add-ext-native"]').triggerOwnEvent('click', { isTrusted: true });
+  assert.equal(h.dispatched.length, 3);
+  assert.equal(h.dispatched[2].choice, 'addExtNative');
+  h.isolatedWorld.__agySmartOpenBridge.onHostReply(h.dispatched[2].requestId, {
+    ok: true,
+    action: 'native',
+    policy: buildClientPolicy({ ...DEFAULT_SETTINGS, customOpenExtensions: ['.fy'], alwaysNativeExtensions: ['.sketch'] }, { version: 5, allowedLocalDrives: ['C'] })
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(sketchLink.syntheticClickCount, 1, 'must replay native click after always-native choice');
+
+  // 6. Click a third unlisted extension (.blend), expand inline custom settings and save
+  const blendLink = new FakeElement('a', { href: 'file:///C:/Work/scene.blend' }, resp);
+  h.fireClick(blendLink);
+  const modal3 = h.body.querySelector('[data-ptmod-smart-open-root="prompt-modal"]');
+  modal3.querySelector('[data-ptmod-action="open-custom"]').triggerOwnEvent('click', { isTrusted: true });
+  const selectEl = modal3.querySelector('[data-ptmod-input="unknownAction"]');
+  selectEl.value = 'open';
+  modal3.querySelector('[data-ptmod-action="save-custom-open"]').triggerOwnEvent('click', { isTrusted: true });
+  assert.equal(h.dispatched.length, 4);
+  assert.equal(h.dispatched[3].choice, 'saveCustomPatch');
+  assert.equal(h.dispatched[3].patch.unknownExtensionAction, 'open');
+  assert.equal(h.dispatched[3].executeAfterSave, true);
 });
 
 test('file tree Fiber bridge reads entries synchronously, preserves folder toggle, and skips chevrons', () => {

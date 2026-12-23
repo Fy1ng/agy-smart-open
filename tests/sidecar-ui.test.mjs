@@ -87,18 +87,29 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     });
     assert.equal(badType.status, 415);
 
-    // 5. Valid settings update persists & broadcasts
+    // 5. Valid settings update persists & broadcasts (including unknownExtensionAction)
     const postRes = await rawRequest({
       port,
       method: 'POST',
       reqPath: '/api/settings',
       headers: { Host: validHost, 'x-sidecar-token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ openFileTreeFolders: true, alwaysNativeExtensions: '.md, .svg' })
+      body: JSON.stringify({ openFileTreeFolders: true, unknownExtensionAction: 'open', alwaysNativeExtensions: '.md, .svg' })
     });
     assert.equal(postRes.status, 200);
     assert.equal(postRes.json.settings.openFileTreeFolders, true);
+    assert.equal(postRes.json.settings.unknownExtensionAction, 'open');
     assert.deepEqual(postRes.json.settings.alwaysNativeExtensions, ['.md', '.svg']);
     assert.equal(broadcastCalls, 1);
+
+    // 5b. Invalid unknownExtensionAction rejected with 400
+    const badUnknown = await rawRequest({
+      port,
+      method: 'POST',
+      reqPath: '/api/settings',
+      headers: { Host: validHost, 'x-sidecar-token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unknownExtensionAction: 'run-anything' })
+    });
+    assert.equal(badUnknown.status, 400);
 
     // 6. Reset restores defaults & broadcasts
     const resetRes = await rawRequest({
@@ -110,6 +121,7 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     });
     assert.equal(resetRes.status, 200);
     assert.equal(resetRes.json.settings.openFileTreeFolders, false);
+    assert.equal(resetRes.json.settings.unknownExtensionAction, 'prompt');
     assert.equal(broadcastCalls, 2);
 
     // 7. No file-open HTTP endpoint exposed -> 404

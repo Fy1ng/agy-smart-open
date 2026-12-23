@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { classifyWindowProbe, isAllowedLoopbackCdpUrl, isAntigravityPageTarget, readDebugPort } from '../lib/cdp-bridge.mjs';
+import { pathToFileURL } from 'node:url';
+import { classifyWindowProbe, createCdpSmartOpenBridge, isAllowedLoopbackCdpUrl, isAntigravityPageTarget, readDebugPort } from '../lib/cdp-bridge.mjs';
+import { createDriveTypeChecker } from '../lib/local-path.mjs';
+import { createSettingsStore } from '../lib/settings.mjs';
 import { installPlugin } from '../scripts/install.mjs';
 import { uninstallPlugin } from '../scripts/uninstall.mjs';
 
@@ -156,6 +159,89 @@ test('installPlugin refuses symlink/junction target root, subdirectory, and dest
     } else {
       t.diagnostic('file symlink sub-check skipped: Windows SeCreateSymbolicLinkPrivilege unavailable; root & subdirectory junction checks passed');
     }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('applyPromptChoice persists extension rules safely, derives ext server-side, and enforces runnable ceiling', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-prompt-'));
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const fyFile = path.join(tmp, 'demo.fy');
+    const pyFile = path.join(tmp, 'script.py');
+    const tsFile = path.join(tmp, 'module.ts');
+    fs.writeFileSync(fyFile, 'fy-content');
+    fs.writeFileSync(pyFile, 'print(1)');
+    fs.writeFileSync(tsFile, 'export const a = 1;');
+
+    const store = createSettingsStore(dataDir);
+    const executed = [];
+    const checker = createDriveTypeChecker({
+      platform: process.platform,
+      probeDriveTypes: () => ({ [tmp.slice(0, 1).toUpperCase()]: 'Fixed' })
+    });
+
+    const bridge = createCdpSmartOpenBridge({
+      settingsStore: store,
+      driveChecker: checker,
+      executeAction: async req => {
+        executed.push(req);
+        return { ok: true, submitted: true, action: req.action, method: 'test-exec', degradedToParentDir: false };
+      }
+    });
+
+    // 1. addExtOpen for .fy (ignores bogus client-supplied ext field, derives .fy from URI)
+    const rFy = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtOpen',
+      uri: pathToFileURL(fyFile).href,
+      ext: '.pdf'
+    });
+    assert.equal(rFy.ok, true);
+    assert.equal(rFy.action, 'open');
+    assert.deepEqual(store.get().customOpenExtensions, ['.fy']);
+    assert.equal(executed.length, 1);
+    assert.equal(executed[0].action, 'open');
+
+    // 2. addExtOpen for hard-forbidden .py -> forced into customRevealExtensions and only reveals!
+    const rPy = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtOpen',
+      uri: pathToFileURL(pyFile).href
+    });
+    assert.equal(rPy.ok, true);
+    assert.equal(rPy.action, 'reveal');
+    assert.equal(store.get().customOpenExtensions.includes('.py'), false);
+    assert.equal(store.get().customRevealExtensions.includes('.py'), true);
+    assert.equal(executed[1].action, 'reveal');
+
+    // 3. openAllUnknown sets unknownExtensionAction='open' and opens .ts directly
+    const rAll = await bridge._applyPromptChoiceForTest({
+      choice: 'openAllUnknown',
+      uri: pathToFileURL(tsFile).href
+    });
+    assert.equal(rAll.ok, true);
+    assert.equal(rAll.action, 'open');
+    assert.equal(store.get().unknownExtensionAction, 'open');
+    assert.equal(executed[2].action, 'open');
+
+    // 4. addExtNative moves .fy into alwaysNativeExtensions without launching OS app
+    const rNat = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtNative',
+      uri: pathToFileURL(fyFile).href
+    });
+    assert.equal(rNat.ok, true);
+    assert.equal(rNat.action, 'native');
+    assert.equal(store.get().alwaysNativeExtensions.includes('.fy'), true);
+    assert.equal(store.get().customOpenExtensions.includes('.fy'), false);
+    assert.equal(executed.length, 3);
+
+    // 5. saveCustomPatch rejects disallowed fields like "enabled" when no allowed field provided
+    const rBad = await bridge._applyPromptChoiceForTest({
+      choice: 'saveCustomPatch',
+      patch: { enabled: false }
+    });
+    assert.equal(rBad.ok, false);
+    assert.equal(store.get().enabled, true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
