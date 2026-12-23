@@ -318,10 +318,11 @@ test('first click on unlisted extension (.fy) opens modal supporting single-ext,
   assert.ok(modal, 'prompt modal must be mounted');
 
   const btnAddExt = modal.querySelector('[data-ptmod-action="add-ext-open"]');
+  const btnAddReveal = modal.querySelector('[data-ptmod-action="add-ext-reveal"]');
   const btnOpenAll = modal.querySelector('[data-ptmod-action="open-all-unknown"]');
   const btnNative = modal.querySelector('[data-ptmod-action="add-ext-native"]');
   const btnCustom = modal.querySelector('[data-ptmod-action="open-custom"]');
-  assert.ok(btnAddExt && btnOpenAll && btnNative && btnCustom);
+  assert.ok(btnAddExt && btnAddReveal && btnOpenAll && btnNative && btnCustom);
 
   // 2. Untrusted synthetic click on modal button is ignored (prevents page scripts tampering settings)
   btnAddExt.triggerOwnEvent('click', { isTrusted: false });
@@ -380,6 +381,60 @@ test('first click on unlisted extension (.fy) opens modal supporting single-ext,
   assert.deepEqual(h.dispatched[3].patch, { unknownExtensionAction: 'open' }, 'must submit only changed fields');
   assert.equal(h.dispatched[3].basePolicyVersion, 5);
   assert.equal(h.dispatched[3].executeAfterSave, true);
+});
+
+test('modal add-ext-reveal option persists reveal-in-folder rule, ignores untrusted clicks, and deduplicates for hard-forbidden scripts', async () => {
+  const h = createTwoWorldHarness({ allowedLocalDrives: ['C'] });
+  const resp = new FakeElement('div', { 'data-testid': 'agent-response' }, h.body);
+  const fyLink = new FakeElement('a', { href: 'file:///C:/Work/archive.fy' }, resp);
+  const pyLink = new FakeElement('a', { href: 'file:///C:/Work/tool.py' }, resp);
+
+  // 1. Normal unlisted extension shows both add-ext-open and add-ext-reveal
+  assert.equal(h.fireClick(fyLink).prevented, true);
+  const modalFy = h.body.querySelector('[data-ptmod-smart-open-root="prompt-modal"]');
+  assert.ok(modalFy.querySelector('[data-ptmod-action="add-ext-open"]'));
+  const btnRevealFy = modalFy.querySelector('[data-ptmod-action="add-ext-reveal"]');
+  assert.ok(btnRevealFy, 'normal unlisted extension modal must offer add-ext-reveal');
+
+  // Untrusted click on add-ext-reveal must be ignored
+  btnRevealFy.triggerOwnEvent('click', { isTrusted: false });
+  assert.equal(h.dispatched.length, 0);
+
+  // Trusted click dispatches addExtReveal with basePolicyVersion
+  btnRevealFy.triggerOwnEvent('click', { isTrusted: true });
+  assert.equal(h.dispatched.length, 1);
+  assert.equal(h.dispatched[0].type, 'applyPromptChoice');
+  assert.equal(h.dispatched[0].choice, 'addExtReveal');
+  assert.equal(h.dispatched[0].basePolicyVersion, 3);
+  assert.equal(h.dispatched[0].uri, 'file:///C:/Work/archive.fy');
+
+  h.isolatedWorld.__agySmartOpenBridge.onHostReply(h.dispatched[0].requestId, {
+    ok: true,
+    action: 'reveal',
+    displayName: 'archive.fy',
+    policy: buildClientPolicy({ ...DEFAULT_SETTINGS, customRevealExtensions: ['.fy'] }, { version: 4, allowedLocalDrives: ['C'] })
+  });
+  await new Promise(r => setTimeout(r, 5));
+  assert.equal(h.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
+
+  // Subsequent click on .fy directly dispatches execute with expectedAction='reveal'
+  const evFy2 = h.fireClick(fyLink);
+  assert.equal(evFy2.prevented, true);
+  assert.equal(h.dispatched.length, 2);
+  assert.equal(h.dispatched[1].type, 'execute');
+  assert.equal(h.dispatched[1].expectedAction, 'reveal');
+
+  // 2. Hard-forbidden script (.py) omits add-ext-open and shows a single add-ext-reveal button
+  assert.equal(h.fireClick(pyLink).prevented, true);
+  const modalPy = h.body.querySelector('[data-ptmod-smart-open-root="prompt-modal"]');
+  assert.equal(modalPy.querySelector('[data-ptmod-action="add-ext-open"]'), null, 'hard-forbidden modal must omit direct open button');
+  const btnRevealPy = modalPy.querySelector('[data-ptmod-action="add-ext-reveal"]');
+  assert.ok(btnRevealPy, 'hard-forbidden modal must show add-ext-reveal');
+  btnRevealPy.triggerOwnEvent('click', { isTrusted: true });
+  assert.equal(h.dispatched.length, 3);
+  assert.equal(h.dispatched[2].choice, 'addExtReveal');
+  assert.equal(h.dispatched[2].basePolicyVersion, 4);
+  assert.equal(h.dispatched[2].uri, 'file:///C:/Work/tool.py');
 });
 
 test('POSIX network mounts and unavailable mount table never intercept unknown extensions, and disabled categories stay native', () => {

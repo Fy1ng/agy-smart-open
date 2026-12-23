@@ -334,3 +334,90 @@ test('applyPromptChoice persists extension rules safely, derives ext server-side
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('applyPromptChoice addExtReveal persists customRevealExtensions, derives ext server-side, and guards conflicts/network/save failures', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-open-reveal-choice-'));
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const fyFile = path.join(tmp, 'package.fy');
+    fs.writeFileSync(fyFile, 'fy-payload');
+
+    const store = createSettingsStore(dataDir);
+    store.set({ customOpenExtensions: ['.fy'] });
+    const executed = [];
+    const checker = createDriveTypeChecker({
+      platform: process.platform,
+      probeDriveTypes: () => ({ [tmp.slice(0, 1).toUpperCase()]: 'Fixed' })
+    });
+    const bridge = createCdpSmartOpenBridge({
+      settingsStore: store,
+      driveChecker: checker,
+      executeAction: async req => {
+        executed.push(req);
+        return { ok: true, submitted: true, action: req.action, method: 'test-exec', degradedToParentDir: false };
+      }
+    });
+
+    // 1. addExtReveal ignores bogus client ext, moves .fy out of customOpenExtensions into customRevealExtensions, and executes reveal
+    const rReveal = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtReveal',
+      uri: pathToFileURL(fyFile).href,
+      ext: '.pdf',
+      basePolicyVersion: store.getVersion()
+    });
+    assert.equal(rReveal.ok, true);
+    assert.equal(rReveal.action, 'reveal');
+    assert.equal(rReveal.extension, '.fy');
+    assert.deepEqual(store.get().customRevealExtensions, ['.fy']);
+    assert.deepEqual(store.get().customOpenExtensions, []);
+    assert.equal(executed.length, 1);
+    assert.equal(executed[0].action, 'reveal');
+
+    // 2. Stale basePolicyVersion conflict rejects without overwriting or executing
+    const staleVer = store.getVersion();
+    store.set({ alwaysNativeExtensions: ['.fy'], customRevealExtensions: [] });
+    const rConflict = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtReveal',
+      uri: pathToFileURL(fyFile).href,
+      basePolicyVersion: staleVer
+    });
+    assert.equal(rConflict.ok, false);
+    assert.equal(rConflict.code, 'SETTINGS_CONFLICT');
+    assert.deepEqual(store.get().alwaysNativeExtensions, ['.fy']);
+    assert.deepEqual(store.get().customRevealExtensions, []);
+    assert.equal(executed.length, 1);
+
+    // 3. Network drive target is rejected before mutating settings
+    const rNet = await bridge._applyPromptChoiceForTest({
+      choice: 'addExtReveal',
+      uri: 'file:///Z:/remote/package.fy',
+      basePolicyVersion: store.getVersion()
+    });
+    assert.equal(rNet.ok, false);
+    assert.deepEqual(store.get().customRevealExtensions, []);
+    assert.equal(executed.length, 1);
+
+    // 4. Settings write failure returns SETTINGS_SAVE_FAILED without launching explorer
+    let launchedOnFail = 0;
+    const failBridge = createCdpSmartOpenBridge({
+      settingsStore: {
+        get: () => store.get(),
+        getVersion: () => store.getVersion(),
+        getKeyVersion: k => store.getKeyVersion(k),
+        set: () => { throw new Error('EACCES: permission denied'); }
+      },
+      driveChecker: checker,
+      executeAction: async () => { launchedOnFail += 1; return { ok: true }; }
+    });
+    const rFail = await failBridge._applyPromptChoiceForTest({
+      choice: 'addExtReveal',
+      uri: pathToFileURL(fyFile).href,
+      basePolicyVersion: store.getVersion()
+    });
+    assert.equal(rFail.ok, false);
+    assert.equal(rFail.code, 'SETTINGS_SAVE_FAILED');
+    assert.equal(launchedOnFail, 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
