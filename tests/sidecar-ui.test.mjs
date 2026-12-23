@@ -63,13 +63,35 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     const port = close.port;
     const validHost = `127.0.0.1:${port}`;
 
-    // 1. Forbidden Host header (DNS rebinding) -> 403
-    const badHost = await rawRequest({
+    // 1. Forbidden Host headers (DNS rebinding, LAN IP, wrong plugin, mismatched port) -> 403
+    for (const forbiddenHost of [
+      `evil.example:${port}`,
+      `192.168.1.5:${port}`,
+      `other-plugin--sidecar-${port}`,
+      `agy-powertools-mods-smart-open--smart-open-${port + 1}`
+    ]) {
+      const badHost = await rawRequest({
+        port,
+        reqPath: '/api/state',
+        headers: { Host: forbiddenHost, 'x-sidecar-token': token }
+      });
+      assert.equal(badHost.status, 403, `expected 403 for Host=${forbiddenHost}`);
+    }
+
+    // 1b. Antigravity plugin:// host header matching this plugin + sidecar + bound port -> 200
+    const pluginHost = `agy-powertools-mods-smart-open--smart-open-${port}`;
+    const pluginFullRes = await rawRequest({
+      port,
+      reqPath: '/full',
+      headers: { Host: pluginHost }
+    });
+    assert.equal(pluginFullRes.status, 200, 'plugin:// Host header must be accepted for /full');
+    const pluginStateRes = await rawRequest({
       port,
       reqPath: '/api/state',
-      headers: { Host: `evil.example:${port}`, 'x-sidecar-token': token }
+      headers: { Host: pluginHost, 'x-sidecar-token': token }
     });
-    assert.equal(badHost.status, 403);
+    assert.equal(pluginStateRes.status, 200, 'plugin:// Host header must be accepted for /api/state');
 
     // 2. Missing token or query-param-only token -> 401
     const noToken = await rawRequest({ port, reqPath: '/api/state', headers: { Host: validHost } });
