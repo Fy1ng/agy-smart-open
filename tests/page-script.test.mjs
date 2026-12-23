@@ -482,6 +482,31 @@ test('POSIX network mounts and unavailable mount table never intercept unknown e
   const pdfLink = new FakeElement('a', { href: 'file:///C:/Docs/plan.pdf' }, respDoc);
   assert.equal(hDisabledDoc.fireClick(pdfLink).prevented, false);
   assert.equal(hDisabledDoc.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
+
+  // Markdown (.md / .markdown) defaults to native even under unknownExtensionAction='open' or 'prompt', and opens only when categories.markdown is enabled
+  for (const mode of ['prompt', 'open']) {
+    const hMd = createTwoWorldHarness({ policyOverrides: { unknownExtensionAction: mode } });
+    const respMd = new FakeElement('div', { 'data-testid': 'agent-response' }, hMd.body);
+    const mdLink = new FakeElement('a', { href: 'file:///C:/Docs/README.md#L12' }, respMd);
+    assert.equal(hMd.fireClick(mdLink).prevented, false, `md must stay native in mode=${mode}`);
+    assert.equal(hMd.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
+    assert.equal(hMd.dispatched.length, 0);
+  }
+  const hMdOpen = createTwoWorldHarness({
+    policyOverrides: { categories: { ...DEFAULT_SETTINGS.categories, markdown: true } }
+  });
+  const respMdOpen = new FakeElement('div', { 'data-testid': 'agent-response' }, hMdOpen.body);
+  const mdOpenLink = new FakeElement('a', { href: 'file:///C:/Docs/README.md' }, respMdOpen);
+  assert.equal(hMdOpen.fireClick(mdOpenLink).prevented, true);
+  assert.equal(hMdOpen.dispatched.length, 1);
+  assert.equal(hMdOpen.dispatched[0].expectedAction, 'open');
+
+  // Even if policy.categories omits markdown (undefined), isolated world must still keep .md native
+  const legacyPolicy = buildClientPolicy({ ...DEFAULT_SETTINGS, unknownExtensionAction: 'open' }, { version: 9, allowedLocalDrives: ['C'] });
+  delete legacyPolicy.categories.markdown;
+  hMdOpen.isolatedWorld.__agySmartOpenBridge.syncPolicy(legacyPolicy, 1);
+  assert.equal(hMdOpen.fireClick(mdOpenLink).prevented, false);
+  assert.equal(hMdOpen.dispatched.length, 1);
 });
 
 test('file tree Fiber bridge reads entries synchronously, preserves folder toggle, and skips chevrons', () => {

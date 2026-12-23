@@ -75,6 +75,8 @@ test('sidecar web UI enforces header-only token auth, Host validation, JSON POST
     });
     assert.equal(stateRes.status, 200);
     assert.equal(stateRes.json.settings.enabled, true);
+    assert.equal(stateRes.json.settings.categories.markdown, false);
+    assert.deepEqual(stateRes.json.builtinExtensions.markdown, ['.md', '.markdown']);
     assert.equal(stateRes.json.bridge.attachedWindows, 1);
 
     // 4. Non-JSON POST -> 415

@@ -13,17 +13,19 @@ test('settings store persists atomically, increments versions, validates patches
     assert.equal(store.get().enabled, true);
     assert.equal(store.get().openFileTreeFolders, false);
     assert.equal(store.get().unknownExtensionAction, 'prompt');
+    assert.equal(store.get().categories.markdown, false);
 
     const updated = store.set({
       openFileTreeFolders: true,
       unknownExtensionAction: 'open',
-      categories: { plainText: false },
+      categories: { plainText: false, markdown: true },
       customOpenExtensions: 'zip, .7z'
     });
     assert.equal(store.getVersion(), 2);
     assert.equal(updated.openFileTreeFolders, true);
     assert.equal(updated.unknownExtensionAction, 'open');
     assert.equal(updated.categories.plainText, false);
+    assert.equal(updated.categories.markdown, true);
     assert.equal(updated.categories.documents, true);
     assert.deepEqual(updated.customOpenExtensions, ['.zip', '.7z']);
 
@@ -51,7 +53,18 @@ test('settings store persists atomically, increments versions, validates patches
     const resetRes = recovered.reset();
     assert.equal(resetRes.openFileTreeFolders, false);
     assert.equal(resetRes.categories.plainText, true);
+    assert.equal(resetRes.categories.markdown, false);
     assert.equal(recovered.getVersion(), 2);
+
+    // Legacy settings.json without categories.markdown defaults markdown to false (native)
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
+      schemaVersion: 1,
+      unknownExtensionAction: 'open',
+      categories: { documents: true, plainText: true, images: true, media: true, folders: true, executables: true }
+    }), 'utf8');
+    const legacy = createSettingsStore(dir);
+    assert.equal(legacy.get().unknownExtensionAction, 'open');
+    assert.equal(legacy.get().categories.markdown, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

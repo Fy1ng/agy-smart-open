@@ -4,6 +4,7 @@ import {
   buildClientPolicy,
   classifyTarget,
   extractFileExtension,
+  isApprovedOpenExtension,
   normalizeExtensionList
 } from '../lib/classifier.mjs';
 import { DEFAULT_SETTINGS } from '../lib/settings.mjs';
@@ -13,7 +14,6 @@ test('default classification opens documents, plain text, images, media, and cha
     ['C:\\docs\\report.pdf', false, 'chat', 'document'],
     ['C:\\docs\\sheet.xlsx', false, 'chat', 'document'],
     ['C:\\docs\\slides.pptx', false, 'fileTree', 'document'],
-    ['C:\\docs\\notes.md', false, 'chat', 'plainText'],
     ['C:\\docs\\readme.txt', false, 'chat', 'plainText'],
     ['C:\\pics\\photo.png', false, 'chat', 'image'],
     ['C:\\pics\\vector.svg', false, 'fileTree', 'image'],
@@ -26,6 +26,26 @@ test('default classification opens documents, plain text, images, media, and cha
     assert.equal(res.action, 'open', `expected open for ${filePath}`);
     assert.equal(res.category, expectedCategory, `expected category ${expectedCategory} for ${filePath}`);
   }
+
+  // Markdown (.md / .markdown) stays native by default across all unknownExtensionAction modes unless explicitly opted in.
+  for (const mode of ['prompt', 'open', 'reveal', 'native']) {
+    const s = { ...DEFAULT_SETTINGS, unknownExtensionAction: mode };
+    for (const mdPath of ['C:\\docs\\notes.md', 'C:\\docs\\guide.markdown']) {
+      const res = classifyTarget({ filePath: mdPath, isDirectory: false, source: 'chat', settings: s });
+      assert.equal(res.action, 'native', `expected native for ${mdPath} in mode=${mode}`);
+      assert.equal(res.category, 'markdown');
+    }
+    assert.equal(isApprovedOpenExtension('.md', s), false);
+    assert.equal(isApprovedOpenExtension('.markdown', s), false);
+  }
+  // Even when categories.markdown is omitted (undefined), markdown MUST still fail safe to native.
+  assert.equal(classifyTarget({ filePath: 'C:\\docs\\notes.md', isDirectory: false, source: 'chat', settings: { unknownExtensionAction: 'open', categories: {} } }).action, 'native');
+  assert.equal(isApprovedOpenExtension('.md', { unknownExtensionAction: 'open', categories: {} }), false);
+
+  const mdEnabled = { ...DEFAULT_SETTINGS, categories: { ...DEFAULT_SETTINGS.categories, markdown: true } };
+  assert.equal(classifyTarget({ filePath: 'C:\\docs\\notes.md', isDirectory: false, source: 'chat', settings: mdEnabled }).action, 'open');
+  assert.equal(classifyTarget({ filePath: 'C:\\docs\\guide.markdown', isDirectory: false, source: 'fileTree', settings: mdEnabled }).action, 'open');
+  assert.equal(isApprovedOpenExtension('.md', mdEnabled), true);
 });
 
 test('default classification reveals executables, scripts, installers, and macOS app bundles', () => {
@@ -165,6 +185,7 @@ test('disabled built-in categories stay native across all unknownExtensionAction
     assert.equal(classifyTarget({ filePath: 'C:\\a.pdf', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `pdf mode=${mode}`);
     assert.equal(classifyTarget({ filePath: 'C:\\b.png', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `png mode=${mode}`);
     assert.equal(classifyTarget({ filePath: 'C:\\c.mp4', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `mp4 mode=${mode}`);
+    assert.equal(classifyTarget({ filePath: 'C:\\d.txt', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `txt mode=${mode}`);
     assert.equal(classifyTarget({ filePath: 'C:\\d.md', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `md mode=${mode}`);
     assert.equal(classifyTarget({ filePath: 'C:\\e.exe', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `exe mode=${mode}`);
 
