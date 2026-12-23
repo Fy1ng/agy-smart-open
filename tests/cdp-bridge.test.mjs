@@ -242,6 +242,61 @@ test('applyPromptChoice persists extension rules safely, derives ext server-side
     });
     assert.equal(rBad.ok, false);
     assert.equal(store.get().enabled, true);
+
+    // 6. Concurrent edits across two windows: different fields merge cleanly, same-field conflict is rejected!
+    const baseVer = store.getVersion();
+    store.set({ alwaysNativeExtensions: ['.sketch'] }); // Window B saves alwaysNativeExtensions
+    const mergeOk = await bridge._applyPromptChoiceForTest({
+      choice: 'saveCustomPatch',
+      basePolicyVersion: baseVer,
+      patch: { customOpenExtensions: ['.blend'] }
+    });
+    assert.equal(mergeOk.ok, true);
+    assert.deepEqual(store.get().alwaysNativeExtensions, ['.sketch'], 'Window B rule must be preserved');
+    assert.deepEqual(store.get().customOpenExtensions, ['.blend']);
+
+    const sameFieldConflict = await bridge._applyPromptChoiceForTest({
+      choice: 'saveCustomPatch',
+      basePolicyVersion: baseVer,
+      patch: { alwaysNativeExtensions: ['.old'] }
+    });
+    assert.equal(sameFieldConflict.ok, false);
+    assert.equal(sameFieldConflict.code, 'SETTINGS_CONFLICT');
+    assert.deepEqual(store.get().alwaysNativeExtensions, ['.sketch'], 'conflicting stale write must not overwrite');
+
+    // 7. openAllUnknown on network drive URI is rejected BEFORE mutating settings
+    const beforeUnknown = store.set({ unknownExtensionAction: 'prompt' }).unknownExtensionAction;
+    assert.equal(beforeUnknown, 'prompt');
+    const netAll = await bridge._applyPromptChoiceForTest({
+      choice: 'openAllUnknown',
+      uri: 'file:///Z:/remote/demo.fy'
+    });
+    assert.equal(netAll.ok, false);
+    assert.equal(store.get().unknownExtensionAction, 'prompt', 'network target must never mutate settings');
+
+    // 8. Disk write failure during settingsStore.set returns structured error without throwing or launching OS app
+    const failingStore = {
+      get: () => store.get(),
+      getVersion: () => store.getVersion(),
+      getKeyVersion: k => store.getKeyVersion(k),
+      set: () => { throw new Error('ENOSPC: no space left on device'); }
+    };
+    let launchedOnFail = 0;
+    const failBridge = createCdpSmartOpenBridge({
+      settingsStore: failingStore,
+      driveChecker: checker,
+      executeAction: async () => { launchedOnFail += 1; return { ok: true }; }
+    });
+    for (const req of [
+      { choice: 'addExtOpen', uri: pathToFileURL(fyFile).href },
+      { choice: 'openAllUnknown', uri: pathToFileURL(fyFile).href },
+      { choice: 'addExtNative', uri: pathToFileURL(fyFile).href }
+    ]) {
+      const failRes = await failBridge._applyPromptChoiceForTest(req);
+      assert.equal(failRes.ok, false);
+      assert.equal(failRes.code, 'SETTINGS_SAVE_FAILED');
+    }
+    assert.equal(launchedOnFail, 0, 'must never launch OS app when settings persistence fails');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

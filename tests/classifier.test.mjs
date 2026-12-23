@@ -154,6 +154,27 @@ test('alwaysNativeExtensions takes highest precedence and normalizeExtensionList
   assert.equal(classifyTarget({ filePath: '/Applications/A.app', isDirectory: true, source: 'chat', settings }).action, 'native');
 });
 
+test('disabled built-in categories stay native across all unknownExtensionAction modes unless explicitly customized', () => {
+  const modes = ['prompt', 'open', 'reveal', 'native'];
+  for (const mode of modes) {
+    const disabledDocs = {
+      ...DEFAULT_SETTINGS,
+      unknownExtensionAction: mode,
+      categories: { ...DEFAULT_SETTINGS.categories, documents: false, images: false, media: false, plainText: false, executables: false }
+    };
+    assert.equal(classifyTarget({ filePath: 'C:\\a.pdf', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `pdf mode=${mode}`);
+    assert.equal(classifyTarget({ filePath: 'C:\\b.png', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `png mode=${mode}`);
+    assert.equal(classifyTarget({ filePath: 'C:\\c.mp4', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `mp4 mode=${mode}`);
+    assert.equal(classifyTarget({ filePath: 'C:\\d.md', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `md mode=${mode}`);
+    assert.equal(classifyTarget({ filePath: 'C:\\e.exe', isDirectory: false, source: 'chat', settings: disabledDocs }).action, 'native', `exe mode=${mode}`);
+
+    // Explicit custom rule still overrides a disabled built-in category
+    const withCustom = { ...disabledDocs, customOpenExtensions: ['.pdf'], customRevealExtensions: ['.exe'] };
+    assert.equal(classifyTarget({ filePath: 'C:\\a.pdf', isDirectory: false, source: 'chat', settings: withCustom }).action, 'open');
+    assert.equal(classifyTarget({ filePath: 'C:\\e.exe', isDirectory: false, source: 'chat', settings: withCustom }).action, 'reveal');
+  }
+});
+
 test('buildClientPolicy reflects disabled toggles and normalized rules', () => {
   const policy = buildClientPolicy({
     ...DEFAULT_SETTINGS,

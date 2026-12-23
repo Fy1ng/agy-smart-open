@@ -125,7 +125,13 @@ function matchSimple(el, sel) {
   return matchedAny;
 }
 
-function createTwoWorldHarness({ policyOverrides = {}, leaseMs = 25_000, allowedLocalDrives = ['C'] } = {}) {
+function createTwoWorldHarness({
+  policyOverrides = {},
+  leaseMs = 25_000,
+  allowedLocalDrives = ['C'],
+  posixMountPolicy = null,
+  navigatorPlatform = 'Win32'
+} = {}) {
   const winListeners = new Map();
   const docListeners = new Map();
   const dispatched = [];
@@ -180,7 +186,7 @@ function createTwoWorldHarness({ policyOverrides = {}, leaseMs = 25_000, allowed
   const isolatedWorld = vm.createContext({
     document: sharedDoc,
     window: sharedWindow,
-    navigator: { platform: 'Win32' },
+    navigator: { platform: navigatorPlatform },
     URL,
     CustomEvent: FakeCustomEvent,
     setTimeout,
@@ -198,7 +204,7 @@ function createTwoWorldHarness({ policyOverrides = {}, leaseMs = 25_000, allowed
   vm.runInContext(MAIN_HELPER_SRC, mainWorld);
   vm.runInContext(ISOLATED_SRC, isolatedWorld);
 
-  const policy = buildClientPolicy({ ...DEFAULT_SETTINGS, ...policyOverrides }, { version: 3, leaseMs, allowedLocalDrives });
+  const policy = buildClientPolicy({ ...DEFAULT_SETTINGS, ...policyOverrides }, { version: 3, leaseMs, allowedLocalDrives, posixMountPolicy });
   isolatedWorld.__agySmartOpenBridge.syncPolicy(policy, 1);
 
   function fireClick(target, opts = {}) {
@@ -370,8 +376,56 @@ test('first click on unlisted extension (.fy) opens modal supporting single-ext,
   modal3.querySelector('[data-ptmod-action="save-custom-open"]').triggerOwnEvent('click', { isTrusted: true });
   assert.equal(h.dispatched.length, 4);
   assert.equal(h.dispatched[3].choice, 'saveCustomPatch');
-  assert.equal(h.dispatched[3].patch.unknownExtensionAction, 'open');
+  assert.deepEqual(h.dispatched[3].patch, { unknownExtensionAction: 'open' }, 'must submit only changed fields');
+  assert.equal(h.dispatched[3].basePolicyVersion, 5);
   assert.equal(h.dispatched[3].executeAfterSave, true);
+});
+
+test('POSIX network mounts and unavailable mount table never intercept unknown extensions, and disabled categories stay native', () => {
+  // Linux NFS/SMB mount -> unlisted .fy passes straight through without prompt or preventDefault
+  const hNfs = createTwoWorldHarness({
+    navigatorPlatform: 'Linux x86_64',
+    allowedLocalDrives: null,
+    posixMountPolicy: {
+      ready: true,
+      mounts: [
+        { mountPoint: '/', isNetwork: false },
+        { mountPoint: '/mnt/nfs', isNetwork: true }
+      ]
+    }
+  });
+  const respNfs = new FakeElement('div', { 'data-testid': 'agent-response' }, hNfs.body);
+  const remoteFy = new FakeElement('a', { href: 'file:///mnt/nfs/proj/demo.fy' }, respNfs);
+  const localFy = new FakeElement('a', { href: 'file:///home/user/demo.fy' }, respNfs);
+
+  const evRemote = hNfs.fireClick(remoteFy);
+  assert.equal(evRemote.prevented, false);
+  assert.equal(hNfs.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
+  assert.equal(hNfs.dispatched.length, 0);
+
+  const evLocal = hNfs.fireClick(localFy);
+  assert.equal(evLocal.prevented, true);
+  assert.equal(hNfs.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, true);
+
+  // Mount table unavailable -> fail open natively
+  const hUnavail = createTwoWorldHarness({
+    navigatorPlatform: 'Linux x86_64',
+    allowedLocalDrives: null,
+    posixMountPolicy: { ready: false, mounts: [] }
+  });
+  const respUnavail = new FakeElement('div', { 'data-testid': 'agent-response' }, hUnavail.body);
+  const unavailFy = new FakeElement('a', { href: 'file:///home/user/demo.fy' }, respUnavail);
+  assert.equal(hUnavail.fireClick(unavailFy).prevented, false);
+  assert.equal(hUnavail.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
+
+  // Disabled documents category stays native even under unknownExtensionAction='prompt'
+  const hDisabledDoc = createTwoWorldHarness({
+    policyOverrides: { categories: { ...DEFAULT_SETTINGS.categories, documents: false } }
+  });
+  const respDoc = new FakeElement('div', { 'data-testid': 'agent-response' }, hDisabledDoc.body);
+  const pdfLink = new FakeElement('a', { href: 'file:///C:/Docs/plan.pdf' }, respDoc);
+  assert.equal(hDisabledDoc.fireClick(pdfLink).prevented, false);
+  assert.equal(hDisabledDoc.isolatedWorld.__agySmartOpenBridge.getState().promptOpen, false);
 });
 
 test('file tree Fiber bridge reads entries synchronously, preserves folder toggle, and skips chevrons', () => {
